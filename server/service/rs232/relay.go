@@ -19,6 +19,7 @@ const (
 	roleDevice            = "device"
 	heartbeatMark         = "\x1B]P4HB\x07"
 	key0Mark              = "\x1B]P4KEY0\x07"
+	mcuTimeoutMark        = "\x1B]P4MCUTO\x07"
 	defaultHeartbeatLimit = 30 * time.Second
 	framePreviewMax       = 256
 	frameKeepMax          = 200
@@ -73,9 +74,10 @@ func newRelayManager() *relayManagerImpl {
 
 func newRelayByteCounters() map[string]int64 {
 	return map[string]int64{
-		"device_key0":      0,
-		"device_to_server": 0,
-		"server_to_device": 0,
+		"device_key0":        0,
+		"device_mcu_timeout": 0,
+		"device_to_server":   0,
+		"server_to_device":   0,
 	}
 }
 
@@ -170,9 +172,10 @@ func (m *relayManagerImpl) status() rs232Model.RelayStatus {
 func (m *relayManagerImpl) snapshotLocked() rs232Model.RelayStatus {
 	frames := append([]rs232Model.RelayFrame(nil), m.state.frames...)
 	bytesByDirection := map[string]int64{
-		"device_key0":      m.state.bytes["device_key0"],
-		"device_to_server": m.state.bytes["device_to_server"],
-		"server_to_device": m.state.bytes["server_to_device"],
+		"device_key0":        m.state.bytes["device_key0"],
+		"device_mcu_timeout": m.state.bytes["device_mcu_timeout"],
+		"device_to_server":   m.state.bytes["device_to_server"],
+		"server_to_device":   m.state.bytes["server_to_device"],
 	}
 	return rs232Model.RelayStatus{
 		Running:      m.state.running,
@@ -324,6 +327,10 @@ func (m *relayManagerImpl) readEndpoint(ctx context.Context, endpoint relayEndpo
 				m.recordFrame("device_key0", []byte(key0Mark))
 				m.handleDeviceKey0Marker(endpoint)
 			}
+			if bytes.Contains(packet, []byte(mcuTimeoutMark)) {
+				m.recordFrame("device_mcu_timeout", []byte(mcuTimeoutMark))
+				m.signalUpgradeControlMarker([]byte(mcuTimeoutMark))
+			}
 			packet = filterDeviceMarkers(packet)
 			if len(packet) > 0 {
 				if m.captureUpgradeResponse(endpoint, packet) {
@@ -377,6 +384,23 @@ func (m *relayManagerImpl) captureUpgradeResponse(endpoint relayEndpoint, packet
 	return true
 }
 
+func (m *relayManagerImpl) signalUpgradeControlMarker(marker []byte) {
+	m.mu.Lock()
+	active := m.state.upgrade.Running && m.upgradeResponses != nil
+	ch := m.upgradeResponses
+	m.mu.Unlock()
+
+	if !active {
+		return
+	}
+
+	select {
+	case ch <- append([]byte(nil), marker...):
+	default:
+		m.setError("direct upgrade response queue full")
+	}
+}
+
 func (m *relayManagerImpl) writeDevicePacket(packet []byte) error {
 	m.mu.Lock()
 	endpoint := m.state.device
@@ -424,6 +448,7 @@ func writeFull(conn net.Conn, packet []byte) error {
 func filterDeviceMarkers(packet []byte) []byte {
 	packet = bytes.ReplaceAll(packet, []byte(heartbeatMark), nil)
 	packet = bytes.ReplaceAll(packet, []byte(key0Mark), nil)
+	packet = bytes.ReplaceAll(packet, []byte(mcuTimeoutMark), nil)
 	return packet
 }
 

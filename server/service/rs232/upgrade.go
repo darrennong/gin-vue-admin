@@ -25,6 +25,7 @@ const (
 	bmsDataChunkSize       = 128
 	maxDirectUpgradeBIN    = 16 * 1024 * 1024
 	directUpgradeQueueSize = 128
+	mcuHandshakeFallback   = 45 * time.Second
 	paceV105PreludeDelay   = 2200 * time.Millisecond
 	paceV105FFDelay        = 10 * time.Millisecond
 
@@ -33,7 +34,10 @@ const (
 	savedDirectUpgradeMetaFile = "latest.json"
 )
 
-var errBMSAckTimeout = errors.New("wait BMS ack timeout")
+var (
+	errBMSAckTimeout             = errors.New("wait BMS ack timeout")
+	errDeviceMCUHandshakeTimeout = errors.New("device MCU handshake timeout")
+)
 
 type DirectUpgradeOptions struct {
 	Address byte
@@ -297,7 +301,7 @@ func (m *relayManagerImpl) executeDirectUpgrade(ctx context.Context, fileName st
 	m.updateDirectUpgradeStatus(func(status *rs232Model.DirectUpgradeStatus) {
 		status.Stage = "request_mcu_upgrade"
 	})
-	if err := m.sendBMSCommandAndWait(ctx, bmsCmdRequestMCU, nil, 8*time.Second, 0); err != nil {
+	if err := m.sendBMSCommandAndWait(ctx, bmsCmdRequestMCU, nil, mcuHandshakeFallback, 0); err != nil {
 		return fmt.Errorf("request MCU upgrade failed: %w", err)
 	}
 
@@ -408,6 +412,9 @@ func (m *relayManagerImpl) waitBMSAck(ctx context.Context, cmd byte, timeout tim
 		case <-timer.C:
 			return nil, errBMSAckTimeout
 		case packet := <-ch:
+			if cmd == bmsCmdRequestMCU && bytes.Contains(packet, []byte(mcuTimeoutMark)) {
+				return nil, errDeviceMCUHandshakeTimeout
+			}
 			buffer = append(buffer, packet...)
 			for {
 				frame, ok := popBMSFrame(&buffer)
