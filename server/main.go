@@ -4,6 +4,8 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/core"
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/flipped-aurora/gin-vue-admin/server/initialize"
+	rs232Model "github.com/flipped-aurora/gin-vue-admin/server/model/rs232"
+	"github.com/flipped-aurora/gin-vue-admin/server/service"
 	_ "go.uber.org/automaxprocs"
 	"go.uber.org/zap"
 )
@@ -47,5 +49,17 @@ func initializeSystem() {
 	initialize.SetupHandlers() // 注册全局函数
 	if global.GVA_DB != nil {
 		initialize.RegisterTables() // 初始化表
+		initialize.EnsureFirmwareUpgradeMenu()
 	}
+	initialize.FirmwareUpgradeAccess()
+	startFirmwareUpgradeRelay()
+}
+
+func startFirmwareUpgradeRelay() {
+	status, err := service.ServiceGroupApp.RS232ServiceGroup.RelayService.Start(rs232Model.RelayConfig{})
+	if err != nil {
+		global.GVA_LOG.Error("start firmware upgrade relay failed", zap.Error(err))
+		return
+	}
+	global.GVA_LOG.Info("firmware upgrade relay started", zap.String("deviceListen", status.DeviceListen))
 }

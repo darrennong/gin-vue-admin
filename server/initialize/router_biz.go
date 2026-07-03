@@ -16,4 +16,7 @@ func initBizRouter(routers ...*gin.RouterGroup) {
 	publicGroup := routers[1]
 
 	holder(publicGroup, privateGroup)
+
+	rs232Router := router.RouterGroupApp.RS232
+	rs232Router.InitRelayRouter(privateGroup)
 }
